@@ -1,99 +1,107 @@
-# PRD: Warehouse OCR Sinkronisasi ke Neon (Schema YOLO, Table OCR)
+# PRD: Warehouse OCR API
 
-**Versi:** 1.0  
-**Status:** Draft  
-**Platform:** Web application (Go backend)  
-**Backend:** Go (Golang)  
-**Database:** Neon PostgreSQL — schema `yolo`, table `ocr`  
-**Konfigurasi:** `.env` (disinkronkan dari lingkungan production)  
+**Versi:** 1.1  
+**Status:** Aktif  
+**Platform:** Web API (Go)  
+**Backend:** Go (net/http, `github.com/lib/pq`)  
+**Database:** Neon PostgreSQL — schema `yolo`, tabel `warehouse_ocr`  
+**Hosting:** Vercel (mode server Go, `main.go` mendengarkan `PORT`)  
 
 ## 1. Ringkasan Produk
 
-Aplikasi ini menyimpan hasil OCR dan metadata dokumen ke backend Go yang terhubung ke database Neon PostgreSQL.  
-Data disinkronkan dari `.env` ke koneksi database, menggunakan schema `yolo` dan tabel `ocr`.
+Warehouse OCR API menyimpan hasil OCR dokumen gudang dan metadata dokumen ke database Neon PostgreSQL.  
+Semua data disimpan di schema `yolo`, tabel `warehouse_ocr`.
 
 ## 2. Tujuan
 
 1. Menyimpan hasil OCR dan metadata dokumen secara terpusat.
-2. Menggunakan `.env` untuk konfigurasi koneksi database.
-3. Menyinkronkan data ke schema `yolo`, tabel `ocr` di Neon PostgreSQL.
+2. Menyediakan API sederhana untuk membaca dan menambah data OCR.
+3. Membaca konfigurasi database dari environment variable, bukan dari file yang di-commit.
 
 ## 3. Ruang Lingkup
 
-### 3.1 MVP
+### 3.1 MVP (sudah diimplementasikan)
 
-- Backend Go menyediakan API dasar.
-- Konfigurasi database dibaca dari `.env`.
-- Schema `yolo` dan tabel `ocr` digunakan untuk penyimpanan OCR.
-- Operasi CRUD untuk data OCR.
+- Server Go dengan endpoint health check dan data OCR.
+- Koneksi ke Neon PostgreSQL lewat `NEON_YOLO_DATABASE_URL` atau `DATABASE_URL`.
+- Baca semua data OCR dan tambah data OCR baru.
+- Migration SQL untuk membuat tabel `yolo.warehouse_ocr`.
+- Deploy ke Vercel.
 
 ### 3.2 Di luar MVP
 
-- Sinkronisasi dua arah.
+- Update dan hapus data OCR lewat API.
+- Detail data OCR per ID.
+- Upload file gambar/dokumen dan proses OCR di server.
 - UI review dan koreksi hasil OCR.
+- Autentikasi dan otorisasi.
 
 ## 4. Data dan Model
 
 ### 4.1 Schema dan Tabel
 
 - **Schema:** `yolo`
-- **Tabel:** `ocr`
+- **Tabel:** `warehouse_ocr`
+- **Migration:** `migrations/001_create_warehouse_ocr.sql`
 
-Tabel `ocr` menyimpan hasil OCR dari dokumen.
+### 4.2 Kolom
 
-### 4.2 Kolom yang disarankan
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| `id` | serial | Primary key |
+| `document_number` | text | Nomor dokumen |
+| `document_date` | date | Tanggal dokumen |
+| `supplier_name` | text | Nama supplier |
+| `customer_name` | text | Nama customer |
+| `vehicle_number` | text | Nomor kendaraan |
+| `ocr_raw_text` | text | Hasil teks OCR mentah |
+| `status` | text | `draft`, `needs_review`, atau `validated` (default `draft`) |
+| `notes` | text | Catatan |
+| `created_at` | timestamptz | Waktu dibuat (default `now()`) |
+| `updated_at` | timestamptz | Waktu diubah (default `now()`) |
 
-- `id` — primary key
-- `document_number`
-- `document_date`
-- `supplier_name`
-- `customer_name`
-- `vehicle_number`
-- `ocr_raw_text`
-- `status`
-- `created_at`
-- `updated_at`
+Index: `idx_yolo_warehouse_ocr_status` pada kolom `status`.
 
-## 5. Koneksi Database
+## 5. Konfigurasi
 
-- Gunakan `DATABASE_URL` atau `NEON_YOLO_DATABASE_URL` dari `.env`.
-- Koneksi database harus disinkronkan dengan konfigurasi di `.env`.
-- Gunakan environment variable untuk kredensial dan connection string.
+- `NEON_YOLO_DATABASE_URL` — connection string Neon utama.
+- `DATABASE_URL` — fallback jika `NEON_YOLO_DATABASE_URL` kosong.
+- `PORT` — port server (default `8080`).
+- Nilai secret disimpan di `.env` lokal dan environment variable Vercel. File `.env` tidak di-commit.
 
-Dari `.env`:
-- `DATABASE_URL=postgresql://neondb_owner:...@ep-floral-fire-.../neondb`
-- `NEON_YOLO_DATABASE_URL=postgresql://neondb_owner:...@ep-divine-silence-.../neondb`
+## 6. API
 
-## 6. Alur Data
+| Method | Path | Fungsi |
+|---|---|---|
+| GET | `/api/health` | Cek status layanan. Mengembalikan `{"status":"ok"}`. |
+| GET | `/api/ocr` | Daftar semua data OCR, urut `created_at` terbaru. Mengembalikan array JSON. |
+| POST | `/api/ocr` | Menambah data OCR baru. Body JSON. `status` default `draft`. Mengembalikan record yang dibuat. |
 
-1. Backend Go membaca environment variable dari `.env`.
-2. Aplikasi terhubung ke database Neon menggunakan connection string.
-3. Data OCR disimpan ke schema `yolo`, tabel `ocr`.
-4. Hasil query dan operasi CRUD menggunakan schema dan tabel yang ditentukan.
+Method lain mengembalikan `405 Method Not Allowed`. Body JSON tidak valid mengembalikan `400 Bad Request`.
 
-## 7. API Awal
+## 7. Alur Data
 
-- `GET /api/ocr` — daftar data OCR.
-- `POST /api/ocr` — menyimpan data OCR.
-- `GET /api/ocr/{id}` — detail data OCR.
-- `PUT /api/ocr/{id}` — memperbarui data OCR.
-- `DELETE /api/ocr/{id}` — menghapus data OCR.
+1. Server membaca connection string dari environment variable.
+2. Server terhubung ke Neon dan menjalankan `Ping` saat start.
+3. `GET /api/ocr` membaca tabel `yolo.warehouse_ocr`.
+4. `POST /api/ocr` menyisipkan baris baru dan mengembalikan `id`, `status`, `created_at`, `updated_at`.
 
 ## 8. Keamanan
 
-- Jangan commit `.env` ke repositori.
-- Gunakan environment variable untuk secret.
-- Validasi input dan batasi ukuran payload.
+- Jangan commit `.env` atau secret lain ke repositori.
+- Secret hanya lewat environment variable.
+- Batasi ukuran payload (belum diimplementasikan di kode).
 
 ## 9. Kriteria Penerimaan
 
-1. Backend Go dapat membaca konfigurasi dari `.env`.
-2. Koneksi ke Neon database berhasil menggunakan schema `yolo`.
-3. Data OCR dapat disimpan dan dibaca dari tabel `ocr`.
-4. API dasar dapat diakses dan berfungsi.
+1. `go build ./...` berhasil.
+2. Migration membuat tabel `yolo.warehouse_ocr`.
+3. `GET /api/health` mengembalikan `200` dengan `{"status":"ok"}`.
+4. `GET /api/ocr` mengembalikan daftar data dari tabel.
+5. `POST /api/ocr` menyimpan data baru dan mengembalikannya.
+6. API dapat diakses di URL Vercel production.
 
----
+## 10. Catatan Implementasi
 
-**Catatan:**  
-PRD ini berfokus pada penyimpanan hasil OCR dengan schema `yolo` dan tabel `ocr` di Neon PostgreSQL.  
-Konfigurasi koneksi berasal dari `.env` yang disinkronkan dari environment production yang tersedia.
+- Endpoint `/api/ocr` hanya menerima `GET` dan `POST` saat ini.
+- Tool bantu di `cmd/`: `dbup` (migration), `dbinfo` (struktur tabel), `dblist` (daftar tabel), `dbcreate` (uji hak akses).

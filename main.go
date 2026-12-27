@@ -3,16 +3,29 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
+	"sort"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
 )
+
+//go:embed web
+var webFiles embed.FS
 
 var db *sql.DB
 
@@ -40,8 +53,11 @@ func main() {
 
 	log.Println("Connected to Neon (yolo/warehouse_ocr)")
 
+	http.Handle("/", staticHandler())
 	http.HandleFunc("/api/health", healthHandler)
 	http.HandleFunc("/api/ocr", ocrHandler)
+	http.HandleFunc("/api/ocr/models", modelsHandler)
+	http.HandleFunc("/api/ocr/scan", geminiScanHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -49,6 +65,261 @@ func main() {
 	}
 	log.Printf("Listening on :%s", port)
 	log.Fatal(http.ListenAndServe(":"+port, nil))
+}
+
+func staticHandler() http.Handler {
+	sub, err := fs.Sub(webFiles, "web")
+	if err != nil {
+		log.Fatalf("embed web: %v", err)
+	}
+	files := http.FileServer(http.FS(sub))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/sw.js" {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		files.ServeHTTP(w, r)
+	})
+}
+
+// ---------- Gemini OCR ----------
+
+const (
+	geminiBase         = "https://generativelanguage.googleapis.com/v1beta"
+	geminiDefaultModel = "gemini-3.5-flash-lite"
+	geminiOCRPrompt    = "Extract all text from this document image. Preserve the original line breaks and layout as much as possible. Return only the extracted text without any explanation or markdown."
+)
+
+var (
+	geminiFallbackModels = []string{"gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview"}
+	modelNameRe          = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	geminiClient         = &http.Client{Timeout: 90 * time.Second}
+)
+
+func geminiKey() string {
+	key := os.Getenv("GEMINI_API_KEY")
+	if key == "" {
+		key = os.Getenv("GOOGLE_API_KEY")
+	}
+	return key
+}
+
+func writeJSONError(w http.ResponseWriter, msg string, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func fetchGeminiModels(ctx context.Context, key string) ([]string, error) {
+	var models []string
+	pageToken := ""
+	for page := 0; page < 5; page++ {
+		u := geminiBase + "/models?pageSize=1000"
+		if pageToken != "" {
+			u += "&pageToken=" + url.QueryEscape(pageToken)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("x-goog-api-key", key)
+		res, err := geminiClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+		}
+		var payload struct {
+			Models []struct {
+				Name                       string   `json:"name"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		for _, m := range payload.Models {
+			name := strings.TrimPrefix(m.Name, "models/")
+			if !strings.Contains(strings.ToLower(name), "gemini") {
+				continue
+			}
+			supports := false
+			for _, method := range m.SupportedGenerationMethods {
+				if method == "generateContent" {
+					supports = true
+					break
+				}
+			}
+			if supports {
+				models = append(models, name)
+			}
+		}
+		if payload.NextPageToken == "" {
+			break
+		}
+		pageToken = payload.NextPageToken
+	}
+	sort.Strings(models)
+	return models, nil
+}
+
+func modelsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	key := geminiKey()
+	resp := map[string]any{
+		"configured": key != "",
+		"models":     geminiFallbackModels,
+	}
+	if key != "" {
+		models, err := fetchGeminiModels(r.Context(), key)
+		if err != nil {
+			log.Println("list Gemini models error:", err)
+		} else if len(models) > 0 {
+			resp["models"] = models
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+type geminiScanReq struct {
+	Model       string `json:"model"`
+	ImageBase64 string `json:"image_base64"`
+	MimeType    string `json:"mime_type"`
+}
+
+func geminiScanHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	key := geminiKey()
+	if key == "" {
+		writeJSONError(w, "GEMINI_API_KEY belum diset di server", http.StatusServiceUnavailable)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
+	var req geminiScanReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+
+	model := strings.TrimPrefix(strings.TrimSpace(req.Model), "models/")
+	if model == "" {
+		model = geminiDefaultModel
+	}
+	if !modelNameRe.MatchString(model) {
+		writeJSONError(w, "invalid model", http.StatusBadRequest)
+		return
+	}
+	if req.MimeType == "" {
+		req.MimeType = "image/jpeg"
+	}
+	data := req.ImageBase64
+	if strings.HasPrefix(data, "data:") {
+		if i := strings.Index(data, ","); i > 0 {
+			data = data[i+1:]
+		}
+	}
+	if data == "" {
+		writeJSONError(w, "image_base64 kosong", http.StatusBadRequest)
+		return
+	}
+	if _, err := base64.StdEncoding.DecodeString(data); err != nil {
+		writeJSONError(w, "image_base64 tidak valid", http.StatusBadRequest)
+		return
+	}
+
+	payload := map[string]any{
+		"contents": []any{map[string]any{
+			"parts": []any{
+				map[string]any{"inline_data": map[string]any{"mime_type": req.MimeType, "data": data}},
+				map[string]any{"text": geminiOCRPrompt},
+			},
+		}},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		writeJSONError(w, "gagal membuat request", http.StatusInternalServerError)
+		return
+	}
+
+	endpoint := geminiBase + "/models/" + model + ":generateContent"
+	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		writeJSONError(w, "gagal membuat request", http.StatusInternalServerError)
+		return
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-goog-api-key", key)
+
+	res, err := geminiClient.Do(httpReq)
+	if err != nil {
+		log.Println("Gemini request error:", err)
+		writeJSONError(w, "gagal menghubungi Gemini", http.StatusBadGateway)
+		return
+	}
+	defer res.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+
+	if res.StatusCode != http.StatusOK {
+		var apiErr struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(respBody, &apiErr)
+		msg := apiErr.Error.Message
+		if msg == "" {
+			msg = fmt.Sprintf("Gemini error HTTP %d", res.StatusCode)
+		}
+		log.Println("Gemini API error:", res.StatusCode, msg)
+		code := http.StatusBadGateway
+		if res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusForbidden ||
+			res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusTooManyRequests {
+			code = res.StatusCode
+		}
+		writeJSONError(w, msg, code)
+		return
+	}
+
+	var gresp struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(respBody, &gresp); err != nil {
+		writeJSONError(w, "respons Gemini tidak valid", http.StatusBadGateway)
+		return
+	}
+	var sb strings.Builder
+	for _, c := range gresp.Candidates {
+		for _, p := range c.Content.Parts {
+			sb.WriteString(p.Text)
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"text":  strings.TrimSpace(sb.String()),
+		"model": model,
+	})
 }
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {

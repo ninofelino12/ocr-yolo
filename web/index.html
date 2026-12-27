@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f1f5f9">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Warehouse OCR</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <button id="menuBtn" class="icon-btn hamburger" aria-label="Buka menu" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+    <h1>Warehouse OCR</h1>
+    <span id="netDot" class="net-dot" title="Status koneksi"></span>
+  </header>
+
+  <nav id="drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <strong>Menu</strong>
+      <button id="closeDrawer" class="icon-btn" aria-label="Tutup menu">✕</button>
+    </div>
+    <button class="menu-item active" data-view="camera">📷 Kamera</button>
+    <button class="menu-item" data-view="history">🗂️ Riwayat</button>
+    <button class="menu-item" id="syncBtn">🔄 Sinkronkan Sekarang</button>
+    <div class="drawer-info">
+      <p>Status: <span id="netStatus">Online</span></p>
+      <p>Belum tersinkron: <span id="pendingCount">0</span></p>
+    </div>
+  </nav>
+  <div id="overlay" class="overlay"></div>
+
+  <main>
+    <section id="view-camera" class="view active">
+      <div class="camera-stage">
+        <video id="video" playsinline autoplay muted></video>
+        <div id="cameraFallback" class="fallback hidden">
+          <p>Kamera tidak tersedia.</p>
+          <label class="btn btn-primary">
+            Ambil Foto
+            <input id="fileInput" type="file" accept="image/*" capture="environment" hidden>
+          </label>
+        </div>
+      </div>
+      <div class="camera-actions">
+        <button id="flipBtn" class="btn btn-ghost round" aria-label="Ganti kamera">⟲</button>
+        <button id="shootBtn" class="shoot" aria-label="Ambil foto"></button>
+        <label class="btn btn-ghost round" aria-label="Pilih dari galeri">
+          🖼️
+          <input id="galleryInput" type="file" accept="image/*" hidden>
+        </label>
+      </div>
+    </section>
+
+    <section id="view-preview" class="view">
+      <div class="card">
+        <img id="previewImg" alt="Preview foto">
+        <div class="ocr-controls">
+          <label class="field">
+            <span>Mesin OCR</span>
+            <select id="engineSelect">
+              <option value="gemini">Gemini (online)</option>
+              <option value="tesseract">Perangkat (Tesseract)</option>
+            </select>
+          </label>
+          <label class="field" id="modelField">
+            <span>Model Gemini</span>
+            <select id="modelSelect">
+              <option value="">Memuat model...</option>
+            </select>
+          </label>
+        </div>
+        <button id="rerunBtn" class="btn btn-ghost btn-small" type="button">Baca Ulang OCR</button>
+        <div id="ocrStatus" class="muted"></div>
+        <label class="label" for="ocrText">Hasil OCR</label>
+        <textarea id="ocrText" rows="5" placeholder="Teks hasil OCR akan muncul di sini..."></textarea>
+        <div class="row">
+          <button id="retakeBtn" class="btn btn-ghost">Ulangi</button>
+          <button id="saveBtn" class="btn btn-primary">Simpan</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-history" class="view">
+      <div id="historyList" class="history"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
