@@ -33,6 +33,16 @@
   const historyList = $('historyList');
   const toastEl = $('toast');
 
+  const parserList = $('parserList');
+  const parserFormCard = $('parserFormCard');
+  const parserName = $('parserName');
+  const parserDesc = $('parserDesc');
+  const parserSchema = $('parserSchema');
+  const parserErr = $('parserErr');
+  const newParserBtn = $('newParserBtn');
+  const cancelParserBtn = $('cancelParserBtn');
+  const saveParserBtn = $('saveParserBtn');
+
   // ---------- IndexedDB (penyimpanan lokal / internal memory) ----------
   const DB_NAME = 'warehouse-ocr';
   const STORE = 'records';
@@ -112,6 +122,7 @@
       stopCamera();
     }
     if (name === 'history') renderHistory();
+    if (name === 'parsers') renderParsers();
   }
 
   // ---------- Camera ----------
@@ -187,15 +198,18 @@
   // ---------- Preview + OCR ----------
   let currentBlob = null;
   let currentObjectUrl = null;
+  let currentRecord = null;
   let ocrToken = 0;
 
-  function showPreview(blob) {
+  function showPreview(blob, rec) {
     stopCamera();
     if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
     currentBlob = blob;
+    currentRecord = rec || null;
     currentObjectUrl = URL.createObjectURL(blob);
     previewImg.src = currentObjectUrl;
-    ocrText.value = '';
+    ocrText.value = currentRecord && currentRecord.ocr_raw_text ? currentRecord.ocr_raw_text : '';
+    setOcrStatus('');
     switchView('preview');
     runOCR(blob);
   }
@@ -501,6 +515,7 @@
   retakeBtn.addEventListener('click', () => {
     ocrToken++;
     currentBlob = null;
+    currentRecord = null;
     switchView('camera');
   });
 
@@ -512,23 +527,39 @@
   saveBtn.addEventListener('click', async () => {
     if (!currentBlob) return;
     const text = ocrText.value.trim();
-    const rec = {
-      local_id: newId(),
-      photo: currentBlob,
-      ocr_raw_text: text,
-      status: text ? 'needs_review' : 'draft',
-      created_at: new Date().toISOString(),
-      synced: false,
-      server_id: null,
-    };
+    const status = text ? 'needs_review' : 'draft';
+    const editing = currentRecord !== null;
+    let rec;
+    if (editing) {
+      const changed =
+        (currentRecord.ocr_raw_text || '') !== text || currentRecord.status !== status;
+      rec = {
+        ...currentRecord,
+        photo: currentBlob,
+        ocr_raw_text: text,
+        status,
+        synced: changed ? false : currentRecord.synced,
+      };
+    } else {
+      rec = {
+        local_id: newId(),
+        photo: currentBlob,
+        ocr_raw_text: text,
+        status,
+        created_at: new Date().toISOString(),
+        synced: false,
+        server_id: null,
+      };
+    }
     try {
       await dbPut(rec);
     } catch (e) {
       toast('Gagal menyimpan ke perangkat');
       return;
     }
-    toast('Foto disimpan di perangkat');
+    toast(editing ? 'Perubahan disimpan di perangkat' : 'Foto disimpan di perangkat');
     currentBlob = null;
+    currentRecord = null;
     ocrToken++;
     await updatePending();
     switchView('camera');
@@ -675,11 +706,163 @@
       item.style.cursor = 'pointer';
       item.title = 'Klik untuk baca OCR ulang';
       item.addEventListener('click', () => {
-        if (rec.photo instanceof Blob) showPreview(rec.photo);
+        if (rec.photo instanceof Blob) showPreview(rec.photo, rec);
       });
       historyList.appendChild(item);
     }
   }
+
+  // ---------- Parser schema CRUD ----------
+  let parsers = [];
+  let editingParserId = null;
+
+  function showParserForm(rec) {
+    editingParserId = rec ? rec.id : null;
+    parserName.value = rec ? rec.name : '';
+    parserDesc.value = rec && rec.description ? rec.description : '';
+    parserSchema.value = rec ? JSON.stringify(rec.schema, null, 2) : '{\n  \n}';
+    parserErr.textContent = '';
+    parserFormCard.classList.remove('hidden');
+    parserName.focus();
+  }
+
+  function hideParserForm() {
+    editingParserId = null;
+    parserFormCard.classList.add('hidden');
+    parserErr.textContent = '';
+  }
+
+  async function loadParsers() {
+    try {
+      const res = await fetch('/api/parsers');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      parsers = Array.isArray(data) ? data : [];
+    } catch (e) {
+      parsers = [];
+    }
+  }
+
+  async function renderParsers() {
+    if (!parserList) return;
+    await loadParsers();
+    parserList.textContent = '';
+    if (!parsers.length) {
+      const p = document.createElement('p');
+      p.className = 'empty';
+      p.textContent = 'Belum ada parser. Tekan "+ Tambah" untuk membuat skema baru.';
+      parserList.appendChild(p);
+      return;
+    }
+    for (const rec of parsers) {
+      const item = document.createElement('div');
+      item.className = 'parser-item';
+
+      const top = document.createElement('div');
+      top.className = 'parser-top';
+      const name = document.createElement('span');
+      name.className = 'parser-name';
+      name.textContent = rec.name;
+      top.appendChild(name);
+      item.appendChild(top);
+
+      if (rec.description) {
+        const desc = document.createElement('p');
+        desc.className = 'parser-desc';
+        desc.textContent = rec.description;
+        item.appendChild(desc);
+      }
+
+      const pre = document.createElement('pre');
+      pre.className = 'parser-schema';
+      pre.textContent = JSON.stringify(rec.schema, null, 2);
+      item.appendChild(pre);
+
+      const actions = document.createElement('div');
+      actions.className = 'parser-actions';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn btn-ghost';
+      editBtn.textContent = 'Ubah';
+      editBtn.addEventListener('click', () => {
+        showParserForm(rec);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      actions.appendChild(editBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger';
+      delBtn.textContent = 'Hapus';
+      delBtn.addEventListener('click', async () => {
+        if (!confirm('Hapus parser "' + rec.name + '"?')) return;
+        try {
+          const res = await fetch('/api/parsers/' + rec.id, { method: 'DELETE' });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error || 'HTTP ' + res.status);
+          }
+          toast('Parser dihapus');
+          if (editingParserId === rec.id) hideParserForm();
+          await renderParsers();
+        } catch (e) {
+          toast('Gagal menghapus: ' + (e && e.message ? e.message : 'tidak diketahui'));
+        }
+      });
+      actions.appendChild(delBtn);
+
+      item.appendChild(actions);
+      parserList.appendChild(item);
+    }
+  }
+
+  newParserBtn.addEventListener('click', () => {
+    showParserForm(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  cancelParserBtn.addEventListener('click', hideParserForm);
+
+  saveParserBtn.addEventListener('click', async () => {
+    const name = parserName.value.trim();
+    if (!name) {
+      parserErr.textContent = 'Nama parser wajib diisi.';
+      return;
+    }
+    let schema;
+    try {
+      schema = JSON.parse(parserSchema.value);
+    } catch (e) {
+      parserErr.textContent = 'Skema harus JSON yang valid.';
+      return;
+    }
+    parserErr.textContent = '';
+    const body = {
+      name,
+      description: parserDesc.value.trim() || null,
+      schema,
+    };
+    const editing = editingParserId !== null;
+    const url = editing ? '/api/parsers/' + editingParserId : '/api/parsers';
+    saveParserBtn.disabled = true;
+    try {
+      const res = await fetch(url, {
+        method: editing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+      toast(editing ? 'Parser diperbarui' : 'Parser ditambahkan');
+      hideParserForm();
+      await renderParsers();
+    } catch (e) {
+      parserErr.textContent = 'Gagal menyimpan: ' + (e && e.message ? e.message : 'tidak diketahui');
+    } finally {
+      saveParserBtn.disabled = false;
+    }
+  });
 
   // ---------- Event koneksi ----------
   window.addEventListener('online', () => {

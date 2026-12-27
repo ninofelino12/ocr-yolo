@@ -28,6 +28,7 @@
     </div>
     <button class="menu-item active" data-view="camera">📷 Kamera</button>
     <button class="menu-item" data-view="history">🗂️ Riwayat</button>
+    <button class="menu-item" data-view="parsers">🧩 Parser</button>
     <button class="menu-item" id="syncBtn">🔄 Sinkronkan Sekarang</button>
     <div class="drawer-info">
       <p>Status: <span id="netStatus">Online</span></p>
@@ -90,6 +91,27 @@
 
     <section id="view-history" class="view">
       <div id="historyList" class="history"></div>
+    </section>
+
+    <section id="view-parsers" class="view">
+      <div class="section-head">
+        <h2>Skema Parser</h2>
+        <button id="newParserBtn" class="btn btn-primary btn-inline" type="button">+ Tambah</button>
+      </div>
+      <div id="parserFormCard" class="card parser-form hidden">
+        <label class="label" for="parserName">Nama Parser</label>
+        <input id="parserName" class="text-input" type="text" placeholder="Contoh: surat_jalan">
+        <label class="label" for="parserDesc">Deskripsi</label>
+        <input id="parserDesc" class="text-input" type="text" placeholder="Opsional">
+        <label class="label" for="parserSchema">Skema (JSON)</label>
+        <textarea id="parserSchema" rows="9" spellcheck="false" placeholder='{"fields": {}}'></textarea>
+        <div id="parserErr" class="muted error"></div>
+        <div class="row">
+          <button id="cancelParserBtn" class="btn btn-ghost" type="button">Batal</button>
+          <button id="saveParserBtn" class="btn btn-primary" type="button">Simpan</button>
+        </div>
+      </div>
+      <div id="parserList" class="history"></div>
     </section>
   </main>
 

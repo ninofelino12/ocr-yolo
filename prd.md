@@ -1,6 +1,6 @@
 # PRD: Warehouse OCR API
 
-**Versi:** 1.2  
+**Versi:** 1.3  
 **Status:** Aktif  
 **Platform:** Web API (Go)  
 **Backend:** Go (net/http, `github.com/lib/pq`)  
@@ -62,6 +62,22 @@ Semua data disimpan di schema `yolo`, tabel `warehouse_ocr`.
 
 Index: `idx_yolo_warehouse_ocr_status` pada kolom `status`.
 
+### 4.3 Tabel Parser
+
+- **Tabel:** `yolo.ocr_parsers`
+- **Migration:** `migrations/002_create_ocr_parsers.sql`
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| `id` | serial | Primary key |
+| `name` | text | Nama parser (unik) |
+| `description` | text | Deskripsi (opsional) |
+| `schema` | jsonb | Skema parser dalam JSON |
+| `created_at` | timestamptz | Waktu dibuat |
+| `updated_at` | timestamptz | Waktu diubah |
+
+Index unik: `idx_yolo_ocr_parsers_name` pada kolom `name`.
+
 ## 5. Konfigurasi
 
 - `NEON_YOLO_DATABASE_URL` — connection string Neon utama.
@@ -82,6 +98,13 @@ Index: `idx_yolo_warehouse_ocr_status` pada kolom `status`.
 | POST | `/api/ocr/scan` | OCR gambar via Gemini. Body: `model`, `image_base64`, `mime_type`. Mengembalikan `{"text","model"}`. |
 | GET | `/api/ocr/openrouter/models` | Daftar model OpenRouter yang mendukung gambar. Mengembalikan `{"configured","models"}`. |
 | POST | `/api/ocr/openrouter/scan` | OCR gambar via OpenRouter. Body: `model`, `image_base64`, `mime_type`. Mengembalikan `{"text","model"}`. |
+| GET | `/api/parsers` | Daftar skema parser. |
+| POST | `/api/parsers` | Tambah parser. Body: `name`, `description`, `schema` (JSON valid). `201` saat berhasil. |
+| GET | `/api/parsers/{id}` | Detail satu parser. |
+| PUT | `/api/parsers/{id}` | Ubah parser. Body sama dengan POST. |
+| DELETE | `/api/parsers/{id}` | Hapus parser. |
+
+Web UI menyediakan menu **Parser** untuk CRUD skema parser.
 
 Method lain mengembalikan `405 Method Not Allowed`. Body JSON tidak valid mengembalikan `400 Bad Request`.
 

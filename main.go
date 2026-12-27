@@ -18,10 +18,11 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 //go:embed web
@@ -87,6 +88,8 @@ func main() {
 	http.HandleFunc("/api/ocr/scan", geminiScanHandler)
 	http.HandleFunc("/api/ocr/openrouter/models", openrouterModelsHandler)
 	http.HandleFunc("/api/ocr/openrouter/scan", openrouterScanHandler)
+	http.HandleFunc("/api/parsers", parsersHandler)
+	http.HandleFunc("/api/parsers/", parsersHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -679,4 +682,197 @@ func createOCR(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt: updatedAt,
 	}
 	json.NewEncoder(w).Encode(resp)
+}
+
+// ---------- Parser schema CRUD ----------
+
+type ParserRecord struct {
+	ID          int             `json:"id"`
+	Name        string          `json:"name"`
+	Description *string         `json:"description"`
+	Schema      json.RawMessage `json:"schema"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+type ParserReq struct {
+	Name        string          `json:"name"`
+	Description *string         `json:"description"`
+	Schema      json.RawMessage `json:"schema"`
+}
+
+func parsersHandler(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/parsers")
+	if rest == "" || rest == "/" {
+		switch r.Method {
+		case http.MethodGet:
+			listParsers(w, r)
+		case http.MethodPost:
+			createParser(w, r)
+		default:
+			writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+	id, err := strconv.Atoi(strings.Trim(rest, "/"))
+	if err != nil || id <= 0 {
+		writeJSONError(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		getParser(w, r, id)
+	case http.MethodPut:
+		updateParser(w, r, id)
+	case http.MethodDelete:
+		deleteParser(w, r, id)
+	default:
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func decodeParserReq(w http.ResponseWriter, r *http.Request) (ParserReq, bool) {
+	var req ParserReq
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, "invalid json", http.StatusBadRequest)
+		return req, false
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeJSONError(w, "nama parser wajib diisi", http.StatusBadRequest)
+		return req, false
+	}
+	schema := bytes.TrimSpace(req.Schema)
+	if len(schema) == 0 || !json.Valid(schema) {
+		writeJSONError(w, "schema harus JSON yang valid", http.StatusBadRequest)
+		return req, false
+	}
+	if req.Description != nil {
+		d := strings.TrimSpace(*req.Description)
+		if d == "" {
+			req.Description = nil
+		} else {
+			req.Description = &d
+		}
+	}
+	return req, true
+}
+
+const parserSelectCols = `id, name, description, schema, created_at, updated_at FROM yolo.ocr_parsers`
+
+func listParsers(w http.ResponseWriter, r *http.Request) {
+	rows, err := db.Query(`SELECT ` + parserSelectCols + ` ORDER BY name ASC`)
+	if err != nil {
+		log.Println("listParsers query error:", err)
+		writeJSONError(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	parsers := []ParserRecord{}
+	for rows.Next() {
+		var rec ParserRecord
+		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Description, &rec.Schema, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+			log.Println("listParsers scan error:", err)
+			writeJSONError(w, "db error", http.StatusInternalServerError)
+			return
+		}
+		parsers = append(parsers, rec)
+	}
+	if err := rows.Err(); err != nil {
+		log.Println("listParsers rows error:", err)
+		writeJSONError(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(parsers)
+}
+
+func getParser(w http.ResponseWriter, r *http.Request, id int) {
+	var rec ParserRecord
+	err := db.QueryRow(`SELECT `+parserSelectCols+` WHERE id = $1`, id).
+		Scan(&rec.ID, &rec.Name, &rec.Description, &rec.Schema, &rec.CreatedAt, &rec.UpdatedAt)
+	if err == sql.ErrNoRows {
+		writeJSONError(w, "parser tidak ditemukan", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Println("getParser error:", err)
+		writeJSONError(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(rec)
+}
+
+func parserWriteError(w http.ResponseWriter, err error) {
+	if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23505" {
+		writeJSONError(w, "nama parser sudah dipakai", http.StatusConflict)
+		return
+	}
+	log.Println("parser write error:", err)
+	writeJSONError(w, "db error", http.StatusInternalServerError)
+}
+
+func createParser(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeParserReq(w, r)
+	if !ok {
+		return
+	}
+	var rec ParserRecord
+	err := db.QueryRow(
+		`INSERT INTO yolo.ocr_parsers (name, description, schema)
+		 VALUES ($1, $2, $3::jsonb)
+		 RETURNING id, name, description, schema, created_at, updated_at`,
+		req.Name, req.Description, string(req.Schema),
+	).Scan(&rec.ID, &rec.Name, &rec.Description, &rec.Schema, &rec.CreatedAt, &rec.UpdatedAt)
+	if err != nil {
+		parserWriteError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(rec)
+}
+
+func updateParser(w http.ResponseWriter, r *http.Request, id int) {
+	req, ok := decodeParserReq(w, r)
+	if !ok {
+		return
+	}
+	var rec ParserRecord
+	err := db.QueryRow(
+		`UPDATE yolo.ocr_parsers
+		 SET name = $1, description = $2, schema = $3::jsonb, updated_at = now()
+		 WHERE id = $4
+		 RETURNING id, name, description, schema, created_at, updated_at`,
+		req.Name, req.Description, string(req.Schema), id,
+	).Scan(&rec.ID, &rec.Name, &rec.Description, &rec.Schema, &rec.CreatedAt, &rec.UpdatedAt)
+	if err == sql.ErrNoRows {
+		writeJSONError(w, "parser tidak ditemukan", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		parserWriteError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(rec)
+}
+
+func deleteParser(w http.ResponseWriter, r *http.Request, id int) {
+	res, err := db.Exec(`DELETE FROM yolo.ocr_parsers WHERE id = $1`, id)
+	if err != nil {
+		log.Println("deleteParser error:", err)
+		writeJSONError(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		writeJSONError(w, "parser tidak ditemukan", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"deleted": true, "id": id})
 }

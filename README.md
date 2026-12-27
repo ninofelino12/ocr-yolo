@@ -66,6 +66,10 @@ Server listening pada port yang dapat dikonfigurasi dengan variabel `PORT` (defa
 - `POST /api/ocr/scan` — OCR gambar via Gemini.
 - `GET /api/ocr/openrouter/models` — daftar model OpenRouter yang mendukung gambar.
 - `POST /api/ocr/openrouter/scan` — OCR gambar via OpenRouter.
+- `GET/POST /api/parsers` — daftar dan tambah skema parser.
+- `GET/PUT/DELETE /api/parsers/{id}` — detail, ubah, dan hapus skema parser.
+
+Skema parser berbentuk JSON dan disimpan di tabel `yolo.ocr_parsers`.
 
 Data dikirim dan diterima dalam format JSON.
 
