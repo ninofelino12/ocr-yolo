@@ -1,5 +1,5 @@
 // api/index.go - Vercel Go entrypoint for OCR API
-package api
+package main
 
 import (
 	"database/sql"
@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -37,8 +38,19 @@ func init() {
 		log.Fatalf("db.Ping: %v", err)
 	}
 
-	http.HandleFunc("/api/health", healthHandler)
-	http.HandleFunc("/api/ocr", ocrHandler)
+}
+
+// Handler is the exported entrypoint required by the Vercel Go runtime.
+func Handler(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case p == "/api/health":
+		healthHandler(w, r)
+	case p == "/api/ocr":
+		ocrHandler(w, r)
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {

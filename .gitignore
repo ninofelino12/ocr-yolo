@@ -5,3 +5,5 @@ cmd/dbinfo/dbinfo
 cmd/dblist/dblist
 cmd/dbcreate/dbcreate
 *.log
+.vercel
+.env*
