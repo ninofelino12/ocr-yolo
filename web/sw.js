@@ -1,4 +1,4 @@
-const CACHE = 'warehouse-ocr-v3';
+const CACHE = 'warehouse-ocr-v4';
 const ASSETS = ['/', '/index.html', '/style.css', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

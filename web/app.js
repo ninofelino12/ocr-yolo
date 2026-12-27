@@ -27,6 +27,7 @@
   const engineSelect = $('engineSelect');
   const modelField = $('modelField');
   const modelSelect = $('modelSelect');
+  const modelLabel = $('modelLabel');
   const rerunBtn = $('rerunBtn');
 
   const historyList = $('historyList');
@@ -206,14 +207,18 @@
   // ---------- Pengaturan mesin OCR ----------
   let engine = localStorage.getItem('ocr_engine') || 'gemini';
   let selectedModel = localStorage.getItem('ocr_model') || '';
+  let orSelectedModel = localStorage.getItem('ocr_or_model') || '';
   let serverModels = [];
+  let openrouterModels = [];
   let geminiConfigured = false;
+  let openrouterConfigured = false;
 
   function toggleModelField() {
-    modelField.classList.toggle('hidden', engine !== 'gemini');
+    const isText = engine === 'tesseract';
+    modelField.classList.toggle('hidden', isText);
   }
 
-  async function loadModels() {
+  async function loadGeminiModels() {
     try {
       const res = await fetch('/api/ocr/models');
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -224,63 +229,111 @@
       geminiConfigured = false;
       serverModels = [];
     }
+  }
 
+  async function loadOpenRouterModels() {
+    try {
+      const res = await fetch('/api/ocr/openrouter/models');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      openrouterConfigured = !!data.configured;
+      openrouterModels = Array.isArray(data.models) ? data.models : [];
+    } catch (e) {
+      openrouterConfigured = false;
+      openrouterModels = [];
+    }
+  }
+
+  function populateModelSelect() {
     modelSelect.textContent = '';
-    if (!geminiConfigured) {
-      const o = document.createElement('option');
-      o.value = '';
-      o.textContent = 'GEMINI_API_KEY belum diset di server';
-      modelSelect.appendChild(o);
-      modelSelect.disabled = true;
-      return;
-    }
-    modelSelect.disabled = false;
-    for (const m of serverModels) {
-      const o = document.createElement('option');
-      o.value = m;
-      o.textContent = m;
-      modelSelect.appendChild(o);
-    }
-    // Model yang tidak cocok untuk akun baru (2.5 dan 4.x kuota 0) dilewati untuk default.
-    const usable = serverModels.filter((m) => {
-      const l = m.toLowerCase();
-      return !l.includes('2.5') && !l.includes('gemini-4');
-    });
-    const pool = usable.length ? usable : serverModels;
-    // Migrasi: model lama yang tersimpan tapi tidak bisa dipakai akun baru.
-    if (selectedModel && /2\.5|gemini-4/i.test(selectedModel)) {
-      selectedModel = '';
-      try { localStorage.removeItem('ocr_model'); } catch (e) {}
-    }
-    if (selectedModel && serverModels.includes(selectedModel)) {
-      modelSelect.value = selectedModel;
-    } else {
-      const needles = ['3.5-flash', '3-flash', '3.1-flash', 'flash'];
-      let pick = '';
-      for (const n of needles) {
-        const found = pool.find((m) => m.toLowerCase().includes(n));
-        if (found) { pick = found; break; }
+    if (engine === 'gemini') {
+      modelLabel.textContent = 'Model Gemini';
+      if (!geminiConfigured) {
+        const o = document.createElement('option');
+        o.value = '';
+        o.textContent = 'GEMINI_API_KEY belum diset di server';
+        modelSelect.appendChild(o);
+        modelSelect.disabled = true;
+        return;
       }
-      selectedModel = pick || pool[0] || serverModels[0] || '';
-      modelSelect.value = selectedModel;
+      modelSelect.disabled = false;
+      for (const m of serverModels) {
+        const o = document.createElement('option');
+        o.value = m;
+        o.textContent = m;
+        modelSelect.appendChild(o);
+      }
+      const usable = serverModels.filter((m) => {
+        const l = m.toLowerCase();
+        return !l.includes('2.5') && !l.includes('gemini-4');
+      });
+      const pool = usable.length ? usable : serverModels;
+      if (selectedModel && /2\.5|gemini-4/i.test(selectedModel)) {
+        selectedModel = '';
+        try { localStorage.removeItem('ocr_model'); } catch (e) {}
+      }
+      if (selectedModel && serverModels.includes(selectedModel)) {
+        modelSelect.value = selectedModel;
+      } else {
+        const needles = ['3.5-flash', '3-flash', '3.1-flash', 'flash'];
+        let pick = '';
+        for (const n of needles) {
+          const found = pool.find((m) => m.toLowerCase().includes(n));
+          if (found) { pick = found; break; }
+        }
+        selectedModel = pick || pool[0] || serverModels[0] || '';
+        modelSelect.value = selectedModel;
+      }
+      if (selectedModel) localStorage.setItem('ocr_model', selectedModel);
+    } else if (engine === 'openrouter') {
+      modelLabel.textContent = 'Model OpenRouter';
+      if (!openrouterConfigured) {
+        const o = document.createElement('option');
+        o.value = '';
+        o.textContent = 'OPENROUTER_API_KEY belum diset di server';
+        modelSelect.appendChild(o);
+        modelSelect.disabled = true;
+        return;
+      }
+      modelSelect.disabled = false;
+      for (const m of openrouterModels) {
+        const o = document.createElement('option');
+        o.value = m;
+        o.textContent = m;
+        modelSelect.appendChild(o);
+      }
+      if (orSelectedModel && openrouterModels.includes(orSelectedModel)) {
+        modelSelect.value = orSelectedModel;
+      } else {
+        orSelectedModel = openrouterModels.find((m) => m.includes('gemini-3.5-flash')) || openrouterModels[0] || '';
+        modelSelect.value = orSelectedModel;
+      }
+      if (orSelectedModel) localStorage.setItem('ocr_or_model', orSelectedModel);
     }
-    if (selectedModel) localStorage.setItem('ocr_model', selectedModel);
   }
 
   engineSelect.value = engine;
   toggleModelField();
 
-  engineSelect.addEventListener('change', () => {
+  engineSelect.addEventListener('change', async () => {
     engine = engineSelect.value;
     localStorage.setItem('ocr_engine', engine);
     toggleModelField();
+    if (engine === 'gemini' && !serverModels.length && geminiConfigured === false) await loadGeminiModels();
+    if (engine === 'openrouter' && !openrouterModels.length && openrouterConfigured === false) await loadOpenRouterModels();
+    populateModelSelect();
     if (currentBlob) setOcrStatus('Mesin OCR diubah. Tekan "Baca Ulang OCR".');
   });
 
   modelSelect.addEventListener('change', () => {
-    selectedModel = modelSelect.value;
-    if (selectedModel) localStorage.setItem('ocr_model', selectedModel);
-    if (currentBlob) setOcrStatus('Model diubah ke ' + selectedModel + '. Tekan "Baca Ulang OCR".');
+    if (engine === 'gemini') {
+      selectedModel = modelSelect.value;
+      if (selectedModel) localStorage.setItem('ocr_model', selectedModel);
+    } else if (engine === 'openrouter') {
+      orSelectedModel = modelSelect.value;
+      if (orSelectedModel) localStorage.setItem('ocr_or_model', orSelectedModel);
+    }
+    if (currentBlob) setOcrStatus('Model diubah. Tekan "Baca Ulang OCR".');
   });
 
   rerunBtn.addEventListener('click', () => {
@@ -391,10 +444,55 @@
     }
   }
 
+  async function runOpenRouter(blob, token) {
+    if (!navigator.onLine) {
+      setOcrStatus('Offline: OpenRouter butuh koneksi. Isi teks manual atau pilih Tesseract.');
+      return;
+    }
+    if (!openrouterConfigured) {
+      setOcrStatus('OpenRouter belum siap: OPENROUTER_API_KEY belum diset di server.');
+      return;
+    }
+    const model = modelSelect.value || orSelectedModel;
+    if (!model) {
+      setOcrStatus('Pilih model OpenRouter dulu.');
+      return;
+    }
+    setOcrStatus('Mengirim foto ke ' + model + '...');
+    try {
+      const b64 = await blobToBase64(blob);
+      if (token !== ocrToken) return;
+      const res = await fetch('/api/ocr/openrouter/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          mime_type: blob.type || 'image/jpeg',
+          image_base64: b64,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+      if (token !== ocrToken) return;
+      const text = (data.text || '').trim();
+      ocrText.value = text;
+      setOcrStatus(
+        text
+          ? 'Selesai dengan ' + model + '. Periksa teks lalu simpan.'
+          : 'Teks tidak terbaca. Isi manual jika perlu.'
+      );
+    } catch (e) {
+      if (token !== ocrToken) return;
+      setOcrStatus('OpenRouter gagal: ' + (e && e.message ? e.message : 'tidak diketahui'));
+    }
+  }
+
   async function runOCR(blob) {
     const token = ++ocrToken;
     if (engine === 'tesseract') {
       await runTesseract(blob, token);
+    } else if (engine === 'openrouter') {
+      await runOpenRouter(blob, token);
     } else {
       await runGemini(blob, token);
     }
@@ -574,6 +672,11 @@
       meta.appendChild(text);
 
       item.appendChild(meta);
+      item.style.cursor = 'pointer';
+      item.title = 'Klik untuk baca OCR ulang';
+      item.addEventListener('click', () => {
+        if (rec.photo instanceof Blob) showPreview(rec.photo);
+      });
       historyList.appendChild(item);
     }
   }
@@ -594,7 +697,9 @@
   (async function init() {
     updateNet();
     await updatePending();
-    await loadModels();
+    await loadGeminiModels();
+    await loadOpenRouterModels();
+    populateModelSelect();
     await renderHistory();
     switchView('camera');
     if (navigator.onLine) syncNow();

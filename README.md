@@ -11,6 +11,8 @@ Contoh `.env`:
 
 ```
 NEON_YOLO_DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require&channel_binding=require
+# GEMINI_API_KEY=
+# OPENROUTER_API_KEY=
 # PORT=8080
 ```
 
@@ -60,8 +62,16 @@ Server listening pada port yang dapat dikonfigurasi dengan variabel `PORT` (defa
 - `GET /api/health` — status layanan.
 - `GET /api/ocr` — daftar data OCR.
 - `POST /api/ocr` — membuat data OCR baru.
+- `GET /api/ocr/models` — daftar model Gemini.
+- `POST /api/ocr/scan` — OCR gambar via Gemini.
+- `GET /api/ocr/openrouter/models` — daftar model OpenRouter yang mendukung gambar.
+- `POST /api/ocr/openrouter/scan` — OCR gambar via OpenRouter.
 
 Data dikirim dan diterima dalam format JSON.
+
+## Web UI
+
+Buka `/` di browser. UI mendukung ambil foto, OCR (Gemini, OpenRouter, atau Tesseract di perangkat), simpan lokal, dan sinkronisasi ke server.
 
 ## Verifikasi Koneksi
 

@@ -1,6 +1,6 @@
 # PRD: Warehouse OCR API
 
-**Versi:** 1.1  
+**Versi:** 1.2  
 **Status:** Aktif  
 **Platform:** Web API (Go)  
 **Backend:** Go (net/http, `github.com/lib/pq`)  
@@ -66,6 +66,8 @@ Index: `idx_yolo_warehouse_ocr_status` pada kolom `status`.
 
 - `NEON_YOLO_DATABASE_URL` — connection string Neon utama.
 - `DATABASE_URL` — fallback jika `NEON_YOLO_DATABASE_URL` kosong.
+- `GEMINI_API_KEY` — API key Gemini (fallback `GOOGLE_API_KEY`).
+- `OPENROUTER_API_KEY` — API key OpenRouter (fallback `OPENROUTER_KEY`).
 - `PORT` — port server (default `8080`).
 - Nilai secret disimpan di `.env` lokal dan environment variable Vercel. File `.env` tidak di-commit.
 
@@ -76,6 +78,10 @@ Index: `idx_yolo_warehouse_ocr_status` pada kolom `status`.
 | GET | `/api/health` | Cek status layanan. Mengembalikan `{"status":"ok"}`. |
 | GET | `/api/ocr` | Daftar semua data OCR, urut `created_at` terbaru. Mengembalikan array JSON. |
 | POST | `/api/ocr` | Menambah data OCR baru. Body JSON. `status` default `draft`. Mengembalikan record yang dibuat. |
+| GET | `/api/ocr/models` | Daftar model Gemini yang tersedia. Mengembalikan `{"configured","models"}`. |
+| POST | `/api/ocr/scan` | OCR gambar via Gemini. Body: `model`, `image_base64`, `mime_type`. Mengembalikan `{"text","model"}`. |
+| GET | `/api/ocr/openrouter/models` | Daftar model OpenRouter yang mendukung gambar. Mengembalikan `{"configured","models"}`. |
+| POST | `/api/ocr/openrouter/scan` | OCR gambar via OpenRouter. Body: `model`, `image_base64`, `mime_type`. Mengembalikan `{"text","model"}`. |
 
 Method lain mengembalikan `405 Method Not Allowed`. Body JSON tidak valid mengembalikan `400 Bad Request`.
 

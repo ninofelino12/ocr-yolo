@@ -29,7 +29,34 @@ var webFiles embed.FS
 
 var db *sql.DB
 
+func loadDotEnv() {
+	data, err := os.ReadFile(".env")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		if key != "" && os.Getenv(key) == "" {
+			os.Setenv(key, val)
+		}
+	}
+}
+
 func main() {
+	loadDotEnv()
 	dsn := os.Getenv("NEON_YOLO_DATABASE_URL")
 	if dsn == "" {
 		dsn = os.Getenv("DATABASE_URL")
@@ -58,6 +85,8 @@ func main() {
 	http.HandleFunc("/api/ocr", ocrHandler)
 	http.HandleFunc("/api/ocr/models", modelsHandler)
 	http.HandleFunc("/api/ocr/scan", geminiScanHandler)
+	http.HandleFunc("/api/ocr/openrouter/models", openrouterModelsHandler)
+	http.HandleFunc("/api/ocr/openrouter/scan", openrouterScanHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -91,6 +120,14 @@ const (
 	geminiBase         = "https://generativelanguage.googleapis.com/v1beta"
 	geminiDefaultModel = "gemini-3.5-flash-lite"
 	geminiOCRPrompt    = "Extract all text from this document image. Preserve the original line breaks and layout as much as possible. Return only the extracted text without any explanation or markdown."
+
+	openrouterBase         = "https://openrouter.ai/api/v1"
+	openrouterDefaultModel = "google/gemini-3.5-flash"
+)
+
+var (
+	openrouterFallbackModels = []string{"google/gemini-3.5-flash", "google/gemini-3.5-flash-lite", "google/gemma-4-31b-it:free"}
+	openrouterModelNameRe    = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
 )
 
 var (
@@ -103,6 +140,14 @@ func geminiKey() string {
 	key := os.Getenv("GEMINI_API_KEY")
 	if key == "" {
 		key = os.Getenv("GOOGLE_API_KEY")
+	}
+	return key
+}
+
+func openrouterKey() string {
+	key := os.Getenv("OPENROUTER_API_KEY")
+	if key == "" {
+		key = os.Getenv("OPENROUTER_KEY")
 	}
 	return key
 }
@@ -168,6 +213,200 @@ func fetchGeminiModels(ctx context.Context, key string) ([]string, error) {
 	}
 	sort.Strings(models)
 	return models, nil
+}
+
+func fetchOpenRouterModels(ctx context.Context, key string) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, openrouterBase+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	res, err := geminiClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	var payload struct {
+		Data []struct {
+			ID           string `json:"id"`
+			Architecture struct {
+				InputModalities []string `json:"input_modalities"`
+			} `json:"architecture"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	var models []string
+	for _, m := range payload.Data {
+		if m.ID == "" {
+			continue
+		}
+		hasImage := false
+		for _, mod := range m.Architecture.InputModalities {
+			if mod == "image" {
+				hasImage = true
+				break
+			}
+		}
+		if !hasImage {
+			continue
+		}
+		models = append(models, m.ID)
+	}
+	sort.Strings(models)
+	return models, nil
+}
+
+func openrouterModelsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	key := openrouterKey()
+	resp := map[string]any{
+		"configured": key != "",
+		"models":     openrouterFallbackModels,
+	}
+	if key != "" {
+		models, err := fetchOpenRouterModels(r.Context(), key)
+		if err != nil {
+			log.Println("list OpenRouter models error:", err)
+		} else if len(models) > 0 {
+			resp["models"] = models
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func openrouterScanHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	key := openrouterKey()
+	if key == "" {
+		writeJSONError(w, "OPENROUTER_API_KEY belum diset di server", http.StatusServiceUnavailable)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
+	var req geminiScanReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+
+	model := strings.TrimPrefix(strings.TrimSpace(req.Model), "models/")
+	if model == "" {
+		model = openrouterDefaultModel
+	}
+	if !openrouterModelNameRe.MatchString(model) {
+		writeJSONError(w, "invalid model", http.StatusBadRequest)
+		return
+	}
+	if req.MimeType == "" {
+		req.MimeType = "image/jpeg"
+	}
+	data := req.ImageBase64
+	if strings.HasPrefix(data, "data:") {
+		if i := strings.Index(data, ","); i > 0 {
+			data = data[i+1:]
+		}
+	}
+	if data == "" {
+		writeJSONError(w, "image_base64 kosong", http.StatusBadRequest)
+		return
+	}
+
+	dataURL := "data:" + req.MimeType + ";base64," + data
+	bodyMap := map[string]any{
+		"model": model,
+		"messages": []map[string]any{
+			{
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "text", "text": geminiOCRPrompt},
+					{"type": "image_url", "image_url": map[string]string{"url": dataURL}},
+				},
+			},
+		},
+		"max_tokens": 4096,
+	}
+	b, _ := json.Marshal(bodyMap)
+	orReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, openrouterBase+"/chat/completions", bytes.NewReader(b))
+	if err != nil {
+		writeJSONError(w, "request error", http.StatusInternalServerError)
+		return
+	}
+	orReq.Header.Set("Authorization", "Bearer "+key)
+	orReq.Header.Set("Content-Type", "application/json")
+	orReq.Header.Set("HTTP-Referer", "https://ocr-yolo.vercel.app")
+	orReq.Header.Set("X-Title", "Warehouse OCR")
+
+	res, err := geminiClient.Do(orReq)
+	if err != nil {
+		writeJSONError(w, "upstream error: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	respBody, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		msg := string(respBody)
+		if len(msg) > 500 {
+			msg = msg[:500]
+		}
+		writeJSONError(w, "OpenRouter error: "+msg, http.StatusBadGateway)
+		return
+	}
+
+	var payload struct {
+		Choices []struct {
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &payload); err != nil {
+		writeJSONError(w, "invalid upstream response", http.StatusBadGateway)
+		return
+	}
+	if len(payload.Choices) == 0 {
+		writeJSONError(w, "tidak ada hasil", http.StatusBadGateway)
+		return
+	}
+	text := extractOpenRouterContent(payload.Choices[0].Message.Content)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"text": text, "model": model})
+}
+
+func extractOpenRouterContent(raw json.RawMessage) string {
+	// content can be string or array of parts
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &parts); err == nil {
+		var b strings.Builder
+		for _, p := range parts {
+			if p.Type == "text" {
+				b.WriteString(p.Text)
+			}
+		}
+		return strings.TrimSpace(b.String())
+	}
+	return ""
 }
 
 func modelsHandler(w http.ResponseWriter, r *http.Request) {
@@ -343,17 +582,17 @@ func ocrHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 type OCRRecord struct {
-	ID             int        `json:"id"`
-	DocumentNumber *string    `json:"document_number"`
-	DocumentDate   *string    `json:"document_date"`
-	SupplierName   *string    `json:"supplier_name"`
-	CustomerName   *string    `json:"customer_name"`
-	VehicleNumber  *string    `json:"vehicle_number"`
-	OCRText        *string    `json:"ocr_raw_text"`
-	Status         string      `json:"status"`
-	Notes          *string    `json:"notes"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             int       `json:"id"`
+	DocumentNumber *string   `json:"document_number"`
+	DocumentDate   *string   `json:"document_date"`
+	SupplierName   *string   `json:"supplier_name"`
+	CustomerName   *string   `json:"customer_name"`
+	VehicleNumber  *string   `json:"vehicle_number"`
+	OCRText        *string   `json:"ocr_raw_text"`
+	Status         string    `json:"status"`
+	Notes          *string   `json:"notes"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 func listOCR(w http.ResponseWriter, r *http.Request) {
@@ -400,7 +639,7 @@ type CreateOCRReq struct {
 	CustomerName   *string `json:"customer_name"`
 	VehicleNumber  *string `json:"vehicle_number"`
 	OCRText        *string `json:"ocr_raw_text"`
-	Status         string   `json:"status"`
+	Status         string  `json:"status"`
 	Notes          *string `json:"notes"`
 }
 
