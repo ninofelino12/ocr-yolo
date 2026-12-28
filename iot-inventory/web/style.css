@@ -595,3 +595,25 @@ textarea:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
 }
 
 .row { gap: 8px; flex-wrap: wrap; }
+
+/* Inventory grid: columns depend on screen width */
+#itemList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+@media (min-width: 480px) {
+  #itemList { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+}
+@media (min-width: 768px) {
+  #itemList { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+}
+#itemList .history-item {
+  flex-direction: column;
+  margin: 0;
+  padding: 10px;
+}
+#itemList .history-thumb {
+  width: 100%;
+  max-height: 140px;
+}
