@@ -1,0 +1,5 @@
+.env
+iot-inventory
+cmd/dbup/dbup
+*.log
+.vercel

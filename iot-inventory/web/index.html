@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>IoT Inventory</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <button id="menuBtn" class="icon-btn" aria-label="Menu" aria-expanded="false">☰</button>
+    <h1>IoT Inventory</h1>
+    <span id="netStatus" class="net-status">Online</span>
+    <span id="netDot" class="net-dot"></span>
+  </header>
+
+  <nav id="drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <span>Menu</span>
+      <button id="closeDrawer" class="icon-btn" aria-label="Tutup">✕</button>
+    </div>
+    <button class="menu-item active" data-view="projects">Proyek</button>
+    <button class="menu-item" data-view="inventory">Inventaris</button>
+    <button class="menu-item" data-view="scan">Scan OCR</button>
+  </nav>
+  <div id="overlay" class="overlay"></div>
+
+  <main>
+    <!-- Projects -->
+    <section id="view-projects" class="view active">
+      <div class="card">
+        <h2>Tambah / Ubah Proyek</h2>
+        <label class="field"><span>Nama Proyek</span>
+          <input id="projectName" class="text-input" type="text" placeholder="IoT Smart Home" />
+        </label>
+        <label class="field"><span>Deskripsi</span>
+          <input id="projectDesc" class="text-input" type="text" placeholder="Opsional" />
+        </label>
+        <label class="field"><span>Foto Proyek</span>
+          <input id="projectPhotoInput" type="file" accept="image/*" />
+        </label>
+        <img id="projectPhotoPreview" class="preview" alt="Foto proyek" style="max-height:160px;display:none;" />
+        <label class="field"><span>Alamat GitHub Firmware</span>
+          <input id="projectFirmware" class="text-input" type="url" placeholder="https://github.com/user/firmware" />
+        </label>
+        <label class="field"><span>Model YOLO</span>
+          <input id="projectYolo" class="text-input" type="text" placeholder="yolov8n / custom" />
+        </label>
+        <label class="field"><span>Keterangan (bisa dari OCR)</span>
+          <textarea id="projectNotes" class="text-area" rows="4" placeholder="Catatan..."></textarea>
+        </label>
+        <div class="row">
+          <label class="btn btn-ghost file-label">Scan OCR ke Keterangan<input id="projectOcrInput" type="file" accept="image/*" hidden /></label>
+        </div>
+        <button id="saveProjectBtn" class="btn btn-primary">Simpan Proyek</button>
+        <p id="projectErr" class="err"></p>
+      </div>
+      <div class="card">
+        <h2>Daftar Proyek</h2>
+        <div id="projectList"></div>
+      </div>
+    </section>
+
+    <!-- Inventory -->
+    <section id="view-inventory" class="view">
+      <div class="card">
+        <h2>Filter</h2>
+        <label class="field"><span>Proyek</span>
+          <select id="invProjectFilter" class="text-input"></select>
+        </label>
+      </div>
+      <div class="card">
+        <h2 id="itemFormTitle">Tambah Item Manual</h2>
+        <label class="field"><span>Foto Item</span>
+          <input id="itemPhotoInput" type="file" accept="image/*" />
+        </label>
+        <img id="itemPhotoPreview" class="preview" alt="Foto item" style="max-height:160px;display:none;" />
+        <label class="field"><span>Nama Item</span>
+          <input id="itemName" class="text-input" type="text" placeholder="DHT22 Sensor" />
+        </label>
+        <label class="field"><span>Kategori</span>
+          <input id="itemCategory" class="text-input" type="text" placeholder="Sensor" />
+        </label>
+        <label class="field"><span>Jumlah</span>
+          <input id="itemQty" class="text-input" type="number" value="1" />
+        </label>
+        <label class="field"><span>Satuan</span>
+          <input id="itemUnit" class="text-input" type="text" placeholder="pcs" />
+        </label>
+        <label class="field"><span>SKU</span>
+          <input id="itemSku" class="text-input" type="text" placeholder="DHT22" />
+        </label>
+        <label class="field"><span>Status</span>
+          <select id="itemStatus" class="text-input">
+            <option value="draft">draft</option>
+            <option value="needs_review">needs_review</option>
+            <option value="validated">validated</option>
+          </select>
+        </label>
+        <label class="field"><span>Catatan</span>
+          <input id="itemNotes" class="text-input" type="text" placeholder="Opsional" />
+        </label>
+        <button id="saveItemBtn" class="btn btn-primary">Simpan Item</button>
+        <p id="itemErr" class="err"></p>
+      </div>
+      <div class="card">
+        <h2>Daftar Inventaris</h2>
+        <div id="itemList"></div>
+      </div>
+    </section>
+
+    <!-- Scan OCR -->
+    <section id="view-scan" class="view">
+      <div class="card">
+        <h2>Kamera</h2>
+        <video id="video" class="video" autoplay playsinline></video>
+        <div id="cameraFallback" class="fallback hidden">Kamera tidak tersedia. Gunakan file.</div>
+        <div class="row">
+          <button id="shootBtn" class="btn btn-primary">Ambil Foto</button>
+          <button id="flipBtn" class="btn btn-ghost">Balik</button>
+          <label class="btn btn-ghost file-label">File<input id="fileInput" type="file" accept="image/*" hidden /></label>
+          <label class="btn btn-ghost file-label">Galeri<input id="galleryInput" type="file" accept="image/*" capture="environment" hidden /></label>
+        </div>
+      </div>
+
+      <div id="view-preview" class="view hidden">
+        <div class="card">
+          <img id="previewImg" class="preview" alt="Preview" />
+          <p id="ocrStatus" class="status"></p>
+          <textarea id="ocrText" class="text-area" rows="6" placeholder="Teks OCR..."></textarea>
+          <div class="row">
+            <select id="engineSelect" class="text-input">
+              <option value="gemini">Gemini</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="tesseract">Tesseract (perangkat)</option>
+            </select>
+            <div id="modelField" class="field inline">
+              <label><span id="modelLabel">Model</span>
+                <select id="modelSelect" class="text-input"></select>
+              </label>
+            </div>
+            <button id="rerunBtn" class="btn btn-ghost">Baca Ulang OCR</button>
+          </div>
+          <div class="row">
+            <button id="retakeBtn" class="btn btn-ghost">Foto Ulang</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Simpan sebagai Item</h2>
+          <label class="field"><span>Proyek</span>
+            <select id="scanProject" class="text-input"></select>
+          </label>
+          <label class="field"><span>Nama Item</span>
+            <input id="scanName" class="text-input" type="text" placeholder="Nama komponen" />
+          </label>
+          <label class="field"><span>Kategori</span>
+            <input id="scanCategory" class="text-input" type="text" placeholder="Sensor / Aktuator / dll" />
+          </label>
+          <label class="field"><span>Jumlah</span>
+            <input id="scanQty" class="text-input" type="number" value="1" />
+          </label>
+          <label class="field"><span>Satuan</span>
+            <input id="scanUnit" class="text-input" type="text" placeholder="pcs" />
+          </label>
+          <label class="field"><span>SKU</span>
+            <input id="scanSku" class="text-input" type="text" placeholder="SKU" />
+          </label>
+          <button id="saveScanBtn" class="btn btn-primary">Simpan Item dari OCR</button>
+          <p id="scanErr" class="err"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
